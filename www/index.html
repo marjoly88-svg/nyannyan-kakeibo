@@ -961,6 +961,41 @@ body {
 .day-modal-delete:hover {
   background: rgba(209, 77, 77, 0.2);
 }
+.day-modal-edit {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  margin-right: 6px;
+  border: none;
+  background: var(--bg-surface);
+  border-radius: var(--radius-sm);
+  color: var(--fg-secondary);
+  font-size: 14px;
+  cursor: pointer;
+  line-height: 1;
+  padding: 0;
+  overflow: hidden;
+  transition: all var(--duration);
+  flex-shrink: 0;
+  pointer-events: auto;
+  position: relative;
+  z-index: 10;
+}
+.day-modal-edit:hover { background: var(--accent-light); }
+.edit-cancel-btn {
+  display: none;
+  width: 100%;
+  padding: 12px;
+  margin-top: 8px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--fg-muted);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.edit-cancel-btn.show { display: block; }
 .day-modal-btn {
   width: 100%;
   padding: 12px;
@@ -1294,6 +1329,7 @@ body {
             <input type="date" id="date">
           </div>
           <button class="save-btn" id="save-btn">保存</button>
+          <button class="edit-cancel-btn" id="edit-cancel-btn">直すのをやめる</button>
         </div>
       </div>
       <div class="screen" id="calendar-screen">
@@ -1958,6 +1994,7 @@ function setupEventListeners() {
       document.querySelectorAll('.account-tab').forEach(t => t.classList.remove('active'));
       tab.classList.add('active');
       state.currentAccount = tab.dataset.account;
+      if (editingEntry) stopEditEntry(); // 別のタブへ移ったら、直すのはやめる
       saveData();
       updateCategorySelect();
       renderCalendar();
@@ -1974,6 +2011,7 @@ function setupEventListeners() {
     });
   });
   document.getElementById('save-btn').addEventListener('click', saveEntry);
+  document.getElementById('edit-cancel-btn').addEventListener('click', () => { stopEditEntry(); showToast('直すのをやめました'); });
   document.querySelectorAll('.nav-item').forEach(item => {
     item.addEventListener('click', () => {
       document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
@@ -2096,6 +2134,24 @@ function saveEntry() {
   const memo = document.getElementById('memo').value;
   const date = document.getElementById('date').value;
   if (!amount || !category || !date) { showToast('金額、カテゴリー、日付を入力してください'); return; }
+  if (editingEntry) {
+    const target = (state.entries[editingEntry.account] || []).find(e => e.id === editingEntry.id);
+    if (!target) { stopEditEntry(); showToast('直す記録が見つかりませんでした'); return; }
+    target.type = state.currentType;
+    target.amount = amount;
+    target.category = category;
+    target.memo = memo;
+    target.date = date;
+    saveData();
+    stopEditEntry();
+    showToast('直しました！');
+    // 直した日のカレンダーへ戻る
+    const d = new Date(date);
+    state.currentDate = new Date(d.getFullYear(), d.getMonth(), 1);
+    document.querySelector('.nav-item[data-screen="calendar"]').click();
+    renderGraph();
+    return;
+  }
   const entry = { id: Date.now(), type: state.currentType, amount, category, memo, date };
   state.entries[state.currentAccount].push(entry);
   saveData();
@@ -2103,6 +2159,44 @@ function saveEntry() {
   document.getElementById('memo').value = '';
   // カテゴリーと日付は連続入力のために保持
   showToast('保存しました！');
+}
+// ---- 記録を直す ----
+let editingEntry = null; // { account, id }
+function startEditEntry(id) {
+  const entry = state.entries[state.currentAccount].find(e => e.id === id);
+  if (!entry) return;
+  editingEntry = { account: state.currentAccount, id };
+  document.getElementById('day-modal').classList.remove('show');
+  document.getElementById('category-modal').classList.remove('show');
+  document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
+  document.querySelector('[data-screen="input"]').classList.add('active');
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById('input-screen').classList.add('active');
+  state.currentType = entry.type === 'expense' ? 'expense' : 'income';
+  document.querySelectorAll('.type-btn').forEach(b => b.classList.toggle('active', b.dataset.type === state.currentType));
+  updateCategorySelect();
+  const select = document.getElementById('category');
+  if (![...select.options].some(o => o.value === entry.category)) {
+    // もう一覧に無いカテゴリーでも、そのまま残せるようにする
+    const option = document.createElement('option');
+    option.value = entry.category;
+    option.textContent = entry.category;
+    select.appendChild(option);
+  }
+  select.value = entry.category;
+  document.getElementById('amount').value = entry.amount;
+  document.getElementById('memo').value = entry.memo || '';
+  document.getElementById('date').value = entry.date;
+  document.getElementById('save-btn').textContent = '直して保存';
+  document.getElementById('edit-cancel-btn').classList.add('show');
+}
+function stopEditEntry() {
+  editingEntry = null;
+  document.getElementById('save-btn').textContent = '保存';
+  document.getElementById('edit-cancel-btn').classList.remove('show');
+  document.getElementById('amount').value = '';
+  document.getElementById('memo').value = '';
+  updateCategorySelect();
 }
 function renderCalendar() {
   const year = state.currentDate.getFullYear();
@@ -2231,9 +2325,10 @@ function openDayModal(dateStr) {
       
       item.innerHTML = `
         <div class="day-modal-item-left">
-          <span class="day-modal-item-category">${entry.category}</span>
+          <span class="day-modal-item-category">${entry.category}${entry.memo ? `（${entry.memo}）` : ''}</span>
         </div>
         <span class="day-modal-item-amount ${entry.type}">${amountDisplay}</span>
+        <button type="button" class="day-modal-edit" data-id="${entry.id}" aria-label="直す">✎</button>
         <button type="button" class="day-modal-delete" data-id="${entry.id}">×</button>
       `;
       
@@ -2243,6 +2338,13 @@ function openDayModal(dateStr) {
   
   // イベント委任で削除ボタンを処理
   listContainer.onclick = function(e) {
+    const editBtn = e.target.closest('.day-modal-edit');
+    if (editBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      startEditEntry(parseInt(editBtn.dataset.id));
+      return;
+    }
     const btn = e.target.closest('.day-modal-delete');
     if (btn) {
       e.preventDefault();
@@ -2452,6 +2554,7 @@ function openCategoryModal(categoryName, entries) {
           <span class="day-modal-item-category">${dateStr}${memoDisplay}</span>
         </div>
         <span class="day-modal-item-amount ${entry.type}">${amountDisplay}</span>
+        <button type="button" class="day-modal-edit" data-id="${entry.id}" aria-label="直す">✎</button>
         <button type="button" class="day-modal-delete" data-id="${entry.id}">×</button>`;
       listContainer.appendChild(item);
     });
@@ -2459,6 +2562,13 @@ function openCategoryModal(categoryName, entries) {
 
   // イベント委任で削除ボタンを処理
   listContainer.onclick = function(e) {
+    const editBtn = e.target.closest('.day-modal-edit');
+    if (editBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      startEditEntry(parseInt(editBtn.dataset.id));
+      return;
+    }
     const btn = e.target.closest('.day-modal-delete');
     if (btn) {
       e.preventDefault();
