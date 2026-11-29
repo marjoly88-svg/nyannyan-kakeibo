@@ -1686,9 +1686,26 @@ function saveData() {
   if (currentUser) {
     if (saveTimeout) clearTimeout(saveTimeout);
     saveTimeout = setTimeout(async () => {
+      saveTimeout = null;
       try {
         showSyncStatus('同期中...');
-        await db.collection('users').doc(currentUser.uid).set(data);
+        const ref = db.collection('users').doc(currentUser.uid);
+        const snap = await ref.get();
+        if (snap.exists) {
+          const cloud = snap.data();
+          const cloudSig = dataSig(cloud);
+          const known = localStorage.getItem(SYNC_SIG_KEY);
+          if (known && cloudSig !== known && cloudSig !== dataSig(data)) {
+            // 前に同期したあとで、ほかの端末がクラウドを変えている。黙って上書きしない
+            // この端末の中身が前の同期のまま（開いているタブを変えただけ等）なら、クラウドを読むだけ
+            if (dataSig(data) === known) applyCloudChange(cloud);
+            else await resolveConflict(getDataObject(), cloud);
+            cloudSaveFailed = false;
+            updateCloudWarning();
+            return;
+          }
+        }
+        await ref.set(data);
         markSynced(data);
         cloudSaveFailed = false;
         showSyncStatus('✓ 保存完了');
@@ -1766,6 +1783,68 @@ function refreshAllViews() {
   renderGraph();
   renderSettings();
 }
+// 両方に別々の変更がある。どちらも控えを残してから、本人に選んでもらう
+async function resolveConflict(local, cloud) {
+  keepBackup('local', local);
+  keepBackup('cloud', cloud);
+  const mine = state.currentAccount;
+  const merge = confirm(
+    'このブラウザの記録と、クラウドの記録がちがっています。\n\n' +
+    '・このブラウザ: ' + countEntries(local) + '件（最後の日付 ' + lastEntryDate(local) + '）\n' +
+    '・クラウド: ' + countEntries(cloud) + '件（最後の日付 ' + lastEntryDate(cloud) + '）\n\n' +
+    '「OK」＝両方を合わせる（どちらの記録も消えません）\n' +
+    '「キャンセル」＝クラウドの記録に置きかえる'
+  );
+  if (merge) {
+    loadDataFromObject(mergeData(local, cloud));
+    state.currentAccount = mine;
+    localStorage.setItem('kakeibo_data', JSON.stringify(getDataObject()));
+    await db.collection('users').doc(currentUser.uid).set(getDataObject());
+    markSynced(getDataObject());
+    refreshAllViews();
+    showSyncStatus('✓ 合わせて保存しました');
+  } else {
+    loadDataFromObject(cloud);
+    state.currentAccount = mine;
+    localStorage.setItem('kakeibo_data', JSON.stringify(getDataObject()));
+    markSynced(getDataObject());
+    refreshAllViews();
+    showSyncStatus('✓ 同期完了');
+  }
+}
+// ほかの端末（スマホや別のブラウザ）がクラウドを変えたら、すぐこの画面にも映す
+let unsubscribeCloud = null;
+function stopCloudListener() {
+  if (unsubscribeCloud) { try { unsubscribeCloud(); } catch (e) {} unsubscribeCloud = null; }
+}
+function startCloudListener() {
+  stopCloudListener();
+  if (!currentUser) return;
+  unsubscribeCloud = db.collection('users').doc(currentUser.uid).onSnapshot(doc => {
+    if (!doc.exists || (doc.metadata && doc.metadata.hasPendingWrites)) return;
+    applyCloudChange(doc.data());
+  }, err => { console.log('見張りエラー:', err); });
+}
+function applyCloudChange(cloud) {
+  const local = getDataObject();
+  const cloudSig = dataSig(cloud);
+  const localSig = dataSig(local);
+  if (cloudSig === localSig) { markSynced(local); return; }
+  if (saveTimeout) return; // この端末の保存が控えている。保存のときに突き合わせる
+  const localDirty = countEntries(local) > 0 && localStorage.getItem(SYNC_SIG_KEY) !== localSig;
+  if (localDirty) return; // 届いていない変更がある。次の保存か「今すぐ同期」で聞く
+  // 開いているタブと、入力途中のカテゴリーは、この端末のままにする
+  const mine = state.currentAccount;
+  const select = document.getElementById('category');
+  const picked = select ? select.value : '';
+  loadDataFromObject(cloud);
+  state.currentAccount = mine;
+  localStorage.setItem('kakeibo_data', JSON.stringify(getDataObject()));
+  markSynced(getDataObject());
+  refreshAllViews();
+  if (select && picked && [...select.options].some(o => o.value === picked)) select.value = picked;
+  showSyncStatus('✓ ほかの端末の変更を読み込みました');
+}
 function updateCloudWarning() {
   const el = document.getElementById('cloud-warning');
   if (!el) return;
@@ -1810,31 +1889,7 @@ async function syncFromCloud() {
         refreshAllViews();
         showSyncStatus('✓ 同期完了');
       } else {
-        // 両方に別々の変更がある。どちらも控えを残してから、本人に選んでもらう
-        keepBackup('local', local);
-        keepBackup('cloud', cloud);
-        const merge = confirm(
-          'このブラウザの記録と、クラウドの記録がちがっています。\n\n' +
-          '・このブラウザ: ' + countEntries(local) + '件（最後の日付 ' + lastEntryDate(local) + '）\n' +
-          '・クラウド: ' + countEntries(cloud) + '件（最後の日付 ' + lastEntryDate(cloud) + '）\n\n' +
-          '「OK」＝両方を合わせる（どちらの記録も消えません）\n' +
-          '「キャンセル」＝クラウドの記録に置きかえる'
-        );
-        if (merge) {
-          const merged = mergeData(local, cloud);
-          loadDataFromObject(merged);
-          localStorage.setItem('kakeibo_data', JSON.stringify(getDataObject()));
-          await db.collection('users').doc(currentUser.uid).set(getDataObject());
-          markSynced(getDataObject());
-          refreshAllViews();
-          showSyncStatus('✓ 合わせて保存しました');
-        } else {
-          loadDataFromObject(cloud);
-          localStorage.setItem('kakeibo_data', JSON.stringify(getDataObject()));
-          markSynced(getDataObject());
-          refreshAllViews();
-          showSyncStatus('✓ 同期完了');
-        }
+        await resolveConflict(local, cloud);
       }
       cloudSaveFailed = false;
     } else {
@@ -1968,6 +2023,9 @@ function setupCloudEvents() {
     if (user) {
       localStorage.setItem(WAS_LOGGED_IN_KEY, '1');
       await syncFromCloud();
+      startCloudListener();
+    } else {
+      stopCloudListener();
     }
     updateCloudWarning();
   });
