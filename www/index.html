@@ -258,7 +258,7 @@ body {
 }
 .weekdays .sat { color: #5a9cf5; }
 .weekdays .sun { color: var(--accent); }
-.days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 8px; }
 .day-cell {
   aspect-ratio: 1;
   display: flex;
@@ -280,19 +280,6 @@ body {
 .day-cell.today .day-number { color: #fff; }
 .day-cell.other-month { opacity: 0.25; }
 .day-cell .day-amount { font-size: 9px; font-weight: 600; color: var(--accent); margin-top: 2px; font-variant-numeric: tabular-nums; }
-.day-cell .day-mikomi { font-size: 9px; font-weight: 600; color: #8a7fd6; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.day-cell.today .day-mikomi { color: rgba(255, 255, 255, 0.9); }
-.day-cell.has-mikomi { padding-top: 3px; padding-bottom: 3px; }
-.day-cell.has-mikomi .day-number { line-height: 1.2; }
-.day-cell.has-mikomi .day-amount { line-height: 1.1; margin-top: 1px; }
-.mikomi-total { display: none; justify-content: space-between; align-items: center; margin: -8px 0 16px; padding: 10px 14px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow); font-size: 12px; font-weight: 600; color: var(--fg-muted); }
-.mikomi-total.show { display: flex; }
-.mikomi-total .mikomi-total-value { font-size: 15px; font-weight: 700; color: #8a7fd6; font-variant-numeric: tabular-nums; }
-.mikomi-total .mikomi-total-sub { font-size: 11px; font-weight: 500; color: var(--fg-muted); margin-left: 6px; }
-.mikomi-badge { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #ecebfb; color: #6f63c9; font-size: 10px; font-weight: 700; vertical-align: middle; }
-.daily-item-amount.mikomi, .day-modal-item-amount.mikomi { color: #8a7fd6; }
-.input-row .mikomi-check { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--fg-muted); cursor: pointer; }
-.input-row .mikomi-check input { width: 18px; height: 18px; max-width: none; accent-color: #8a7fd6; cursor: pointer; }
 .summary-bar { display: flex; gap: 8px; margin: 16px 0; }
 .summary-item {
   flex: 1;
@@ -1291,10 +1278,6 @@ body {
             <span class="label">日付</span>
             <input type="date" id="date">
           </div>
-          <div class="input-row" id="mikomi-row">
-            <span class="label">見込み</span>
-            <label class="mikomi-check"><input type="checkbox" id="mikomi">まだ入っていない</label>
-          </div>
           <button class="save-btn" id="save-btn">保存</button>
         </div>
       </div>
@@ -1315,7 +1298,6 @@ body {
           <div class="summary-item"><span class="summary-label">支出</span><span class="summary-value expense" id="total-expense">0円</span></div>
           <div class="summary-item"><span class="summary-label">合計</span><span class="summary-value" id="total-balance">0円</span></div>
         </div>
-        <div class="mikomi-total" id="mikomi-total-row"><span>見込みこみの収入</span><span><span class="mikomi-total-value" id="mikomi-total-value">0円</span><span class="mikomi-total-sub" id="mikomi-total-sub"></span></span></div>
         <div class="daily-list" id="daily-list"></div>
         <div class="day-modal" id="day-modal">
           <div class="day-modal-content">
@@ -1849,8 +1831,6 @@ function setupEventListeners() {
       document.querySelectorAll('.type-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       state.currentType = btn.dataset.type;
-      document.getElementById('mikomi-row').style.display = state.currentType === 'income' ? '' : 'none';
-      if (state.currentType !== 'income') document.getElementById('mikomi').checked = false;
       updateCategorySelect();
     });
   });
@@ -1978,13 +1958,10 @@ function saveEntry() {
   const date = document.getElementById('date').value;
   if (!amount || !category || !date) { showToast('金額、カテゴリー、日付を入力してください'); return; }
   const entry = { id: Date.now(), type: state.currentType, amount, category, memo, date };
-  // 見込み＝まだ入っていない収入。収入の合計・グラフ・確定申告レポートには入れない
-  if (state.currentType === 'income' && document.getElementById('mikomi').checked) entry.mikomi = true;
   state.entries[state.currentAccount].push(entry);
   saveData();
   document.getElementById('amount').value = '';
   document.getElementById('memo').value = '';
-  document.getElementById('mikomi').checked = false;
   // カテゴリーと日付は連続入力のために保持
   showToast('保存しました！');
 }
@@ -2003,9 +1980,8 @@ function renderCalendar() {
   });
   const dailyTotals = {};
   monthEntries.forEach(e => {
-    if (!dailyTotals[e.date]) dailyTotals[e.date] = { income: 0, expense: 0, mikomi: 0 };
-    if (e.mikomi) dailyTotals[e.date].mikomi += e.amount;
-    else if (e.type === 'income') dailyTotals[e.date].income += e.amount;
+    if (!dailyTotals[e.date]) dailyTotals[e.date] = { income: 0, expense: 0 };
+    if (e.type === 'income') dailyTotals[e.date].income += e.amount;
     else dailyTotals[e.date].expense += e.amount;
   });
   const prevMonth = new Date(year, month, 0);
@@ -2024,11 +2000,8 @@ function renderCalendar() {
   for (let i = 1; i <= remaining; i++) {
     daysContainer.appendChild(createDayCell(i, true, (startDay + lastDay.getDate() + i - 1) % 7));
   }
-  let totalIncome = 0, totalExpense = 0, totalMikomi = 0;
-  monthEntries.forEach(e => { if (e.mikomi) totalMikomi += e.amount; else if (e.type === 'income') totalIncome += e.amount; else totalExpense += e.amount; });
-  document.getElementById('mikomi-total-row').classList.toggle('show', totalMikomi > 0);
-  document.getElementById('mikomi-total-value').textContent = formatCurrency(totalIncome + totalMikomi);
-  document.getElementById('mikomi-total-sub').textContent = `（うち見込み ${formatCurrency(totalMikomi)}）`;
+  let totalIncome = 0, totalExpense = 0;
+  monthEntries.forEach(e => { if (e.type === 'income') totalIncome += e.amount; else totalExpense += e.amount; });
   document.getElementById('total-income').textContent = formatCurrency(totalIncome);
   document.getElementById('total-expense').textContent = formatCurrency(totalExpense);
   document.getElementById('total-balance').textContent = formatCurrency(totalIncome - totalExpense);
@@ -2057,13 +2030,6 @@ function createDayCell(dayNum, isOtherMonth, dayOfWeek, isToday = false, total =
       amountSpan.textContent = formatCurrency(total.income, true);
     }
     cell.appendChild(amountSpan);
-    if (total.mikomi > 0) {
-      cell.classList.add('has-mikomi');
-      const mikomiSpan = document.createElement('span');
-      mikomiSpan.className = 'day-mikomi';
-      mikomiSpan.textContent = formatCurrency(total.mikomi, true);
-      cell.appendChild(mikomiSpan);
-    }
   }
   return cell;
 }
@@ -2087,7 +2053,7 @@ function renderDailyList(entries) {
       item.className = 'daily-item';
       const amountDisplay = entry.type === 'expense' ? `-${formatCurrency(entry.amount)}` : formatCurrency(entry.amount);
       const memoDisplay = entry.memo ? `（${entry.memo}）` : '';
-      item.innerHTML = `<div class="daily-item-left"><div class="daily-item-icon" style="background: ${COLORS[idx % COLORS.length]}"></div><span class="daily-item-category">${entry.category}${memoDisplay}${entry.mikomi ? '<span class="mikomi-badge">見込み</span>' : ''}</span></div><span class="daily-item-amount ${entry.mikomi ? 'mikomi' : entry.type}">${amountDisplay}</span>`;
+      item.innerHTML = `<div class="daily-item-left"><div class="daily-item-icon" style="background: ${COLORS[idx % COLORS.length]}"></div><span class="daily-item-category">${entry.category}${memoDisplay}</span></div><span class="daily-item-amount ${entry.type}">${amountDisplay}</span>`;
       let pressTimer;
       item.addEventListener('mousedown', () => { pressTimer = setTimeout(() => { deleteEntry(entry.id); }, 800); });
       item.addEventListener('mouseup', () => clearTimeout(pressTimer));
@@ -2126,9 +2092,9 @@ function openDayModal(dateStr) {
       
       item.innerHTML = `
         <div class="day-modal-item-left">
-          <span class="day-modal-item-category">${entry.category}${entry.mikomi ? '<span class="mikomi-badge">見込み</span>' : ''}</span>
+          <span class="day-modal-item-category">${entry.category}</span>
         </div>
-        <span class="day-modal-item-amount ${entry.mikomi ? 'mikomi' : entry.type}">${amountDisplay}</span>
+        <span class="day-modal-item-amount ${entry.type}">${amountDisplay}</span>
         <button type="button" class="day-modal-delete" data-id="${entry.id}">×</button>
       `;
       
@@ -2306,7 +2272,7 @@ function renderGraph() {
   document.getElementById('graph-month-nav').style.display = 'flex';
   document.getElementById('savings-month-nav').style.display = 'none';
   
-  const filteredEntries = monthEntries.filter(e => e.type === state.graphType && !e.mikomi);
+  const filteredEntries = monthEntries.filter(e => e.type === state.graphType);
   const categoryTotals = {};
   filteredEntries.forEach(e => { if (!categoryTotals[e.category]) categoryTotals[e.category] = 0; categoryTotals[e.category] += e.amount; });
   const total = Object.values(categoryTotals).reduce((sum, v) => sum + v, 0);
@@ -2698,7 +2664,7 @@ function updateReportTabSelect() {
 }
 function generateTabReport(tabKey, tabName, entries, year) {
   const tabEntries = entries.filter(e => new Date(e.date).getFullYear() === year);
-  const tabIncome = tabEntries.filter(e => e.type === 'income' && !e.mikomi);
+  const tabIncome = tabEntries.filter(e => e.type === 'income');
   const tabExpense = tabEntries.filter(e => e.type === 'expense');
 
   let report = `\n■ ${tabName}\n`;
