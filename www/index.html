@@ -1457,18 +1457,18 @@ body {
                 <button class="cloud-tab active" data-tab="login">ログイン</button>
                 <button class="cloud-tab" data-tab="register">新規登録</button>
               </div>
-              <div class="cloud-login-form" id="cloud-login-form">
-                <input type="email" id="cloud-email" placeholder="メールアドレス">
-                <input type="password" id="cloud-password" placeholder="パスワード">
-                <button class="cloud-btn primary" id="cloud-login-btn">ログイン</button>
+              <form class="cloud-login-form" id="cloud-login-form" onsubmit="return false">
+                <input type="email" id="cloud-email" placeholder="メールアドレス" autocomplete="username">
+                <input type="password" id="cloud-password" placeholder="パスワード" autocomplete="current-password">
+                <button type="button" class="cloud-btn primary" id="cloud-login-btn">ログイン</button>
                 <p class="cloud-error" id="cloud-error"></p>
-              </div>
-              <div class="cloud-login-form" id="cloud-register-form" style="display:none;">
-                <input type="email" id="register-email" placeholder="メールアドレス">
-                <input type="password" id="register-password" placeholder="パスワード（6文字以上）">
-                <button class="cloud-btn primary" id="cloud-register-btn">新規登録</button>
+              </form>
+              <form class="cloud-login-form" id="cloud-register-form" style="display:none;" onsubmit="return false">
+                <input type="email" id="register-email" placeholder="メールアドレス" autocomplete="username">
+                <input type="password" id="register-password" placeholder="パスワード（6文字以上）" autocomplete="new-password">
+                <button type="button" class="cloud-btn primary" id="cloud-register-btn">新規登録</button>
                 <p class="cloud-error" id="register-error"></p>
-              </div>
+              </form>
             </div>
             <div id="cloud-logged-in" style="display:none;">
               <p class="cloud-status logged-in">✓ ログイン中: <span id="cloud-user-email"></span></p>
@@ -1912,6 +1912,12 @@ function updateCloudUI() {
   const loggedIn = document.getElementById('cloud-logged-in');
   const userEmail = document.getElementById('cloud-user-email');
   if (!loggedOut || !loggedIn) return;
+  
+  // ログイン中は見えないログイン欄を止める（ブラウザが勝手に埋めて「パスワードを保存しますか」と聞くのを防ぐ）
+  loggedOut.querySelectorAll('input').forEach(el => {
+    el.disabled = !!currentUser;
+    if (currentUser) el.value = '';
+  });
   
   if (currentUser) {
     loggedOut.style.display = 'none';
